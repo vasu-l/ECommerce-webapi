@@ -6,60 +6,34 @@ using System.Linq;
 
 namespace ECommerce.Repository
 {
-    public class AddressRepository : IAddressRepository
+    public class AddressRepository : CrudBaseRepository<Address>, IAddressRepository
     {
-        private readonly AppDbContext _context;
-
-        public AddressRepository(AppDbContext context)
-        {
-            _context = context;
-        }
+        public AddressRepository(AppDbContext context) : base(context) { }
 
         public async Task<List<Address>> GetByAccountIdAsync(int accountId)
         {
-            return await _context.Address
+            return await _dbSet
                 .Where(x => x.AccountId == accountId)
                 .ToListAsync();
         }
 
-        public async Task<Address> GetByIdAsync(int id)
-        {
-            return await _context.Address.FindAsync(id);
-        }
-
-        public async Task AddAsync(Address address)
-        {
-            await _context.Address.AddAsync(address);
-        }
-
-        public async Task UpdateAsync(Address address)
-        {
-            _context.Address.Update(address);
-            await Task.CompletedTask;
-        }
-
-        public async Task DeleteAsync(Address address)
-        {
-            _context.Address.Remove(address);
-            await Task.CompletedTask;
-        }
-
+        
         public async Task ResetDefaultAsync(int accountId)
         {
-            var address = await _context.Address
+            var addresses = await _dbSet
                 .Where(x => x.AccountId == accountId && x.IsDefault)
                 .ToListAsync();
 
-            foreach (var addr in address)
+            foreach (var address in addresses)
             {
-                addr.RemoveDefault();
+                address.RemoveDefault();
             }
+            await _dbContext.SaveChangesAsync();
         }
 
         public async Task<Address?> GetDefaultAsync(int accountId)
         {
-            return await _context.Address
-                .FirstOrDefaultAsync(a => a.AccountId == accountId && a.IsDefault);
+            return await _dbSet.FirstOrDefaultAsync(a => a.AccountId == accountId && a.IsDefault);
         }
     }
 }

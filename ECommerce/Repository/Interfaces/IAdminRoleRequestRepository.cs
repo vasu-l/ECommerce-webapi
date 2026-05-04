@@ -2,10 +2,9 @@
 
 namespace ECommerce.Repository.Interfaces
 {
-    public interface IAdminRoleRequestRepository
+    public interface IAdminRoleRequestRepository : ICrudBaseRepository<AdminRoleRequest>
     {
-        Task AddAsync(AdminRoleRequest request);
-        Task<AdminRoleRequest?> GetByIdAsync(int id);
+          
         Task<List<AdminRoleRequest>> GetPendingAsync();
         Task<bool> HasPendingRequestAsync(int userId);
     }

@@ -13,14 +13,16 @@ namespace ECommerce.Services
     public class AuthService : IAuthService
     {
         private readonly IunitOfWork _unit;
-        private readonly IJwtService _service;
-        private readonly AppDbContext _context;
+        private readonly IJwtService _jwtService;
+        private readonly IXeroService _xeroService;
+        private readonly ILogger<AuthService> _logger;
 
-        public AuthService(IunitOfWork unit, IJwtService service, AppDbContext context)
+        public AuthService(IunitOfWork unit, IJwtService jwtService, IXeroService xeroService, ILogger<AuthService> logger)
         {
             _unit = unit;
-            _service = service;
-            _context = context;
+            _jwtService = jwtService;
+            _xeroService = xeroService;
+            _logger = logger;
         }
 
         public async Task<string> Register(RegisterRequest request)
@@ -37,12 +39,12 @@ namespace ECommerce.Services
             var user = new User(request.Email, request.AccountName, hash, request.PhoneNumber);
 
             await _unit.Users.AddAsync(user);
-            await _unit.SaveChangesAsync();
+            
 
             var account = new Account(request.AccountName,user.Id);
 
             await _unit.Accounts.AddAsync(account);
-            await _unit.SaveChangesAsync();
+            
 
             var role = request.Role == AccountRole.Owner ? AccountRole.Owner : AccountRole.User;
 
@@ -57,7 +59,25 @@ namespace ECommerce.Services
             var cart = new Cart(account.Id);
             await _unit.Carts.CreateCartAsync(cart);
 
-            await _unit.SaveChangesAsync();
+            
+
+            try
+            {
+                var xeroContactId = await _xeroService.CreateOrGetContactAsync(
+                    request.AccountName,
+                    request.Email,
+                    request.PhoneNumber
+                    );
+
+                user.UpdateXeroContactId(xeroContactId);
+                await _unit.Users.Update(user);
+            }
+
+            catch (Exception ex) 
+            {
+                _logger.LogError(ex, "Xero contact creation failed for user {Email}", request.Email);
+            }
+
 
             return "User registered Successfully";
                
@@ -80,7 +100,7 @@ namespace ECommerce.Services
 
             if (user.Role == PlatformRole.Admin)
             {
-                return _service.GenerateToken(user, 0, AccountRole.Owner);
+                return _jwtService.GenerateToken(user, 0, AccountRole.Owner);
             }
             var userAccount = user.UserAccounts.FirstOrDefault();
 
@@ -89,7 +109,7 @@ namespace ECommerce.Services
                 throw new Exception("Account not found");
             }
 
-            return _service.GenerateToken(user, userAccount.AccountId, userAccount.Role);
+            return _jwtService.GenerateToken(user, userAccount.AccountId, userAccount.Role);
         }
 
     }

@@ -2,13 +2,8 @@
 
 namespace ECommerce.Repository.Interfaces
 {
-    public interface IProductRepository
+    public interface IProductRepository : ICrudBaseRepository<Product>
     {
-        Task AddAsync(Product product);
-        Task UpdateAsync(Product product);
-        Task DeleteAsync(Product product);
-        Task<Product> GetByIdAsync(int id);
-        Task<List<Product>> GetAllAsync();
         Task<List<Product>> FilterAsync(string category, decimal? minPrice, decimal? maxPrice);
     }
 }

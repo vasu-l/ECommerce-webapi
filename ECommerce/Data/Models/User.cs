@@ -12,6 +12,7 @@ namespace ECommerce.Data.Models
         public string PhoneNumber {  get; private set; }
         public bool IsActive { get; set; } 
         public DateTime CreatedAt { get; private set; }
+        public string? XeroContactId {  get; private set; }
 
         public ICollection<UserAccount> UserAccounts { get;  private set; } = new List<UserAccount>();
 
@@ -51,6 +52,11 @@ namespace ECommerce.Data.Models
         public void UpdateAccountName(string newName)
         {
             AccountName = newName;
+        }
+
+        public void UpdateXeroContactId(string contactId)
+        {
+            XeroContactId = contactId;  
         }
     }
 }

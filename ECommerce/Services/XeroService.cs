@@ -1,4 +1,5 @@
-﻿using ECommerce.Data.Models;
+﻿using ECommerce.Constants;
+using ECommerce.Data.Models;
 using ECommerce.Data.Models.DTO;
 using ECommerce.Repository.Interfaces;
 using ECommerce.Services.Interface;
@@ -14,13 +15,15 @@ namespace ECommerce.Services
         private readonly HttpClient _http;
         private readonly IunitOfWork _unit;
         private readonly ILogger<XeroService> _logger;
+        private readonly XeroHttpClient _xeroHttpClient;
 
-        public XeroService(IConfiguration config, HttpClient http, IunitOfWork unit, ILogger<XeroService> logger)
+        public XeroService(IConfiguration config, HttpClient http, IunitOfWork unit, ILogger<XeroService> logger, XeroHttpClient xeroHttpClient)
         {
             _config = config;
             _http = http;
             _unit = unit;
             _logger = logger;
+            _xeroHttpClient = xeroHttpClient;
         }
 
         public async Task SaveIntegrationAsync(string code, int accountId)
@@ -37,126 +40,213 @@ namespace ECommerce.Services
                     tenantId,
                     token.accesstoken,
                     token.refreshtoken,
-                    DateTime.UtcNow.AddSeconds(token.expires_in - 60)
+                    DateTime.UtcNow.AddSeconds(token.expires_in - XeroConstants.TokenExpiryBufferSeconds)
                 );
 
                 await _unit.XeroIntegrations.AddAsync(xeroAccount);
+                return;
             }
-            else
+
+            existing.UpdateTenant(tenantId);
+            existing.UpdateToken(
+                token.accesstoken,
+                token.refreshtoken,
+                DateTime.UtcNow.AddSeconds(token.expires_in - XeroConstants.TokenExpiryBufferSeconds)
+            );
+
+            _unit.XeroIntegrations.Update(existing);
+        }
+
+        public async Task<List<XeroContactDto>> GetCustomersAsync()
+        {
+            var result = await _xeroHttpClient.GetContactsAsync(
+                XeroConstants.ContactsEndpoint
+            );
+
+            var response = JsonConvert.DeserializeObject<XeroContactsResponse>(result);
+
+            return response?.Contacts ?? new List<XeroContactDto>();
+        }
+
+        public async Task<XeroContactDto?> GetCustomerByEmailAsync(string email)
+        {
+            var customers = await GetCustomersAsync();
+
+            return customers.FirstOrDefault(x =>
+                !string.IsNullOrWhiteSpace(x.EmailAddress) &&
+                x.EmailAddress.Equals(email, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public async Task<string> CreateOrGetContactAsync(
+            string name,
+            string email,
+            string phoneNumber)
+        {
+            var existingCustomer = await GetCustomerByEmailAsync(email);
+
+            if (existingCustomer != null)
             {
-                existing.UpdateTenant(tenantId);
-                existing.UpdateToken(
-                    token.accesstoken,
-                    token.refreshtoken,
-                    DateTime.UtcNow.AddSeconds(token.expires_in - 60)
-                );
-
-                _unit.XeroIntegrations.Update(existing);
+                return existingCustomer.ContactID;
             }
 
-            await _unit.SaveChangesAsync();
+            var payload = new
+            {
+                Contacts = new[]
+                {
+                    new
+                    {
+                        Name = name,
+                        EmailAddress = email,
+                        Phones = new[]
+                        {
+                            new
+                            {
+                                PhoneType = XeroConstants.PhoneTypeMobile,
+                                PhoneNumber = phoneNumber
+                            }
+                        }
+                    }
+                }
+            };
+
+            var result = await _xeroHttpClient.PostCreateContactandInvoiceAsync(
+                XeroConstants.ContactsEndpoint, payload
+            );
+
+            var response = JsonConvert.DeserializeObject<XeroContactsResponse>(result);
+
+            if (response?.Contacts == null || !response.Contacts.Any())
+            {
+                throw new Exception(XeroConstants.InvalidContactResponseMessage);
+            }
+
+            return response.Contacts.First().ContactID;
         }
 
         public async Task<string> CreateInvoice(Transaction transaction, string email)
         {
-            var connection = await GetValidConnectionAsync();
-            SetHeaders(connection.AccessToken, connection.TenantId);
+            var contactId = await CreateOrGetContactAsync(
+                email,
+                email,
+                XeroConstants.DefaultPhoneNumber
+            );
 
+            var payload = BuildInvoicePayload(
+                transaction,
+                contactId,
+                XeroConstants.InvoiceStatusAuthorized
+            );
+
+            var result = await _xeroHttpClient.PostCreateContactandInvoiceAsync(
+                XeroConstants.InvoicesEndpoint,
+                payload
+            );
+
+            var response = JsonConvert.DeserializeObject<XeroInvoicesResponse>(result);
+            var invoice = response?.Invoices?.FirstOrDefault();
+
+            ValidateInvoiceResponse(invoice);
+
+            return invoice!.InvoiceID;
+        }
+
+        public async Task<string> CreateInvoiceAndMarkAsPaid(
+            Transaction transaction,
+            string email,
+            decimal amount,
+            string reference)
+        {
+            var invoiceId = await CreateInvoice(transaction, email);
+
+            await MarkInvoiceAsPaidAsync(invoiceId, amount, reference);
+
+            return invoiceId;
+        }
+
+        public async Task CancelInvoiceForFailedPaymentAsync(string invoiceId)
+        {
             var payload = new
             {
                 Invoices = new[]
                 {
-            new
-            {
-                Type = "ACCREC",
-                Contact = new
-                {
-                    Name = email,
-                    EmailAddress = email
-                },
-                LineItems = transaction.Items.Select(i => new
-                {
-                    Description = $"Product {i.ProductId}",
-                    Quantity = i.Quantity,
-                    UnitAmount = i.Price,
-                    AccountCode = "200",
-                    TaxType = "NONE"
-                }),
-                Date = DateTime.UtcNow.ToString("yyyy-MM-dd"),
-                DueDate = DateTime.UtcNow.AddDays(30).ToString("yyyy-MM-dd"),
-                Status = "AUTHORISED",
-                CurrencyCode = "INR",       
-                SentToContact = true    
-            }
-        }
+                    new
+                    {
+                        InvoiceID = invoiceId,
+                        Status = XeroConstants.InvoiceStatusVoided
+                    }
+                }
             };
 
-            var response = await _http.PostAsync(
-                "https://api.xero.com/api.xro/2.0/Invoices",
-                new StringContent(JsonConvert.SerializeObject(payload), Encoding.UTF8, "application/json")
+            await _xeroHttpClient.PostCreateContactandInvoiceAsync(
+                
+                XeroConstants.InvoicesEndpoint,
+                payload
             );
-
-            var result = await response.Content.ReadAsStringAsync();
-
-            if (!response.IsSuccessStatusCode)
-                throw new Exception(result);
-
-            dynamic json = JsonConvert.DeserializeObject(result)!;
-
-            var invoice = json.Invoices[0];
-            if (invoice.HasErrors == true)
-            {
-                var errors = ((IEnumerable<dynamic>)invoice.ValidationErrors)
-                    .Select(e => (string)e.Message);
-                throw new Exception($"Xero validation failed: {string.Join(", ", errors)}");
-            }
-
-            return (string)invoice.InvoiceID;  // ← clean return
         }
 
+        private async Task MarkInvoiceAsPaidAsync(string invoiceId, decimal amount, string reference)
+        {
+            var payload = new
+            {
+                Payments = new[]
+                {
+                    new
+                    {
+                        Invoice = new
+                        {
+                            InvoiceID = invoiceId
+                        },
+                        Account = new
+                        {
+                            Code = XeroConstants.BankAccountCode
+                        },
+                        Date = DateTime.UtcNow.ToString(XeroConstants.DateFormat),
+                        Amount = amount,
+                        Reference = reference
+                    }
+                }
+            };
+
+            await _xeroHttpClient.PostCreateContactandInvoiceAsync(
+                
+                XeroConstants.InvoicesEndpoint,
+                payload
+            );
+        }
+
+       
 
 
         private async Task<XeroTokenResponse> ExchangeCodeForTokenAsync(string code)
         {
-            var clientId = _config["Xero:ClientId"];
-            var clientSecret = _config["Xero:ClientSecret"];
-            var redirectUri = _config["Xero:RedirectUri"];
+            var clientId = GetRequiredConfig(XeroConstants.ClientIdKey);
+            var clientSecret = GetRequiredConfig(XeroConstants.ClientSecretKey);
+            var redirectUri = GetRequiredConfig(XeroConstants.RedirectUriKey);
 
-            if (string.IsNullOrWhiteSpace(clientId) ||
-                string.IsNullOrWhiteSpace(clientSecret) ||
-                string.IsNullOrWhiteSpace(redirectUri))
-            {
-                throw new Exception("Xero configuration is missing in appsettings.json");
-            }
-
-            var basicToken = Convert.ToBase64String(
-                Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}")
-            );
-
-            _http.DefaultRequestHeaders.Clear();
-            _http.DefaultRequestHeaders.Authorization =
-                new AuthenticationHeaderValue("Basic", basicToken);
+            SetBasicAuthHeader(clientId, clientSecret);
 
             var formData = new Dictionary<string, string>
             {
-                { "grant_type", "authorization_code" },
-                { "code", code },
-                { "redirect_uri", redirectUri }
+                { XeroConstants.GrantTypeKey, XeroConstants.AuthorizationCodeGrantType },
+                { XeroConstants.CodeKey, code },
+                { XeroConstants.RedirectUriFormKey, redirectUri }
             };
 
             var response = await _http.PostAsync(
-                "https://identity.xero.com/connect/token",
+                XeroConstants.IdentityTokenUrl,
                 new FormUrlEncodedContent(formData)
             );
 
-            var result = await response.Content.ReadAsStringAsync();
-
-            if (!response.IsSuccessStatusCode)
-                throw new Exception(result);
+            var result = await _xeroHttpClient.PostFormAccessTokenAsync(
+                XeroConstants.IdentityTokenUrl,
+                formData);
 
             var token = JsonConvert.DeserializeObject<XeroTokenResponse>(result);
+
             if (token == null)
-                throw new Exception("Invalid token response from Xero");
+            {
+                throw new Exception(XeroConstants.InvalidTokenResponseMessage);
+            }
 
             return token;
         }
@@ -164,20 +254,21 @@ namespace ECommerce.Services
         private async Task<string> GetTenantIdAsync(string accessToken)
         {
             _http.DefaultRequestHeaders.Clear();
+
             _http.DefaultRequestHeaders.Authorization =
-                new AuthenticationHeaderValue("Bearer", accessToken);
+                new AuthenticationHeaderValue(XeroConstants.BearerScheme, accessToken);
 
-            var response = await _http.GetAsync("https://api.xero.com/connections");
-            var result = await response.Content.ReadAsStringAsync();
+            var response = await _http.GetAsync(XeroConstants.ConnectionsUrl);
 
-            if (!response.IsSuccessStatusCode)
-                throw new Exception(result);
+            var result = await _xeroHttpClient.GetContactsAsync(XeroConstants.ConnectionsUrl);
 
             var tenants = JsonConvert.DeserializeObject<List<XeroTenantResponse>>(result);
             var tenant = tenants?.FirstOrDefault();
 
             if (tenant == null)
-                throw new Exception("No tenant found for this Xero connection");
+            {
+                throw new Exception(XeroConstants.NoTenantFoundMessage);
+            }
 
             return tenant.tenantId;
         }
@@ -187,7 +278,9 @@ namespace ECommerce.Services
             var connection = await _unit.XeroIntegrations.GetActiveAsync();
 
             if (connection == null)
-                throw new Exception("Xero connection not found");
+            {
+                throw new Exception(XeroConstants.ConnectionNotFoundMessage);
+            }
 
             if (connection.AccessTokenExpiry <= DateTime.UtcNow)
             {
@@ -199,96 +292,121 @@ namespace ECommerce.Services
 
         private async Task RefreshAccessTokenAsync(XeroAccount connection)
         {
-            var clientId = _config["Xero:ClientId"];
-            var clientSecret = _config["Xero:ClientSecret"];
+            var clientId = GetRequiredConfig(XeroConstants.ClientIdKey);
+            var clientSecret = GetRequiredConfig(XeroConstants.ClientSecretKey);
 
-            if (string.IsNullOrWhiteSpace(clientId) ||
-                string.IsNullOrWhiteSpace(clientSecret))
+            SetBasicAuthHeader(clientId, clientSecret);
+
+            var formData = new Dictionary<string, string>
             {
-                throw new Exception("Xero configuration is missing in appsettings.json");
+                { XeroConstants.GrantTypeKey, XeroConstants.RefreshTokenGrantType },
+                { XeroConstants.RefreshTokenKey, connection.RefreshToken }
+            };
+
+            var response = await _http.PostAsync(
+                XeroConstants.IdentityTokenUrl,
+                new FormUrlEncodedContent(formData)
+            );
+
+            var result = await _xeroHttpClient.PostFormAccessTokenAsync(XeroConstants.IdentityTokenUrl, formData);
+
+            var token = JsonConvert.DeserializeObject<XeroTokenResponse>(result);
+
+            if (token == null)
+            {
+                throw new Exception(XeroConstants.InvalidRefreshTokenResponseMessage);
             }
 
+            connection.UpdateToken(
+                token.accesstoken,
+                token.refreshtoken,
+                DateTime.UtcNow.AddSeconds(token.expires_in - XeroConstants.TokenExpiryBufferSeconds)
+            );
+
+            _unit.XeroIntegrations.Update(connection);
+        }
+
+        private object BuildInvoicePayload(Transaction transaction, string contactId, string status)
+        {
+            return new
+            {
+                Invoices = new[]
+                {
+                    new
+                    {
+                        Type = XeroConstants.InvoiceType,
+                        Contact = new
+                        {
+                            ContactID = contactId
+                        },
+                        LineItems = transaction.Items.Select(item => new
+                        {
+                            Description = string.Format(
+                                XeroConstants.ProductDescriptionFormat,
+                                item.ProductId
+                            ),
+                            Quantity = item.Quantity,
+                            UnitAmount = item.Price,
+                            AccountCode = XeroConstants.SalesAccountCode,
+                            TaxType = XeroConstants.TaxType
+                        }),
+                        Date = DateTime.UtcNow.ToString(XeroConstants.DateFormat),
+                       
+                        Status = status,
+                        CurrencyCode = XeroConstants.Currency,
+                        SentToContact = XeroConstants.SentToContact
+                    }
+                }
+            };
+        }
+
+       
+        private void ValidateInvoiceResponse(XeroInvoiceDto? invoice)
+        {
+            if (invoice == null)
+            {
+                throw new Exception(XeroConstants.InvalidInvoiceResponseMessage);
+            }
+
+            if (invoice.HasErrors)
+            {
+                var errors = invoice.ValidationErrors.Select(x => x.Message);
+
+                throw new Exception(
+                    string.Format(
+                        XeroConstants.InvoiceValidationFailedMessage,
+                        string.Join(XeroConstants.ErrorSeparator, errors)
+                    )
+                );
+            }
+        }
+
+        private string GetRequiredConfig(string key)
+        {
+            var value = _config[key];
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw new Exception(
+                    string.Format(XeroConstants.ConfigMissingMessage, key)
+                );
+            }
+
+            return value;
+        }
+
+        private void SetBasicAuthHeader(string clientId, string clientSecret)
+        {
             var basicToken = Convert.ToBase64String(
                 Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}")
             );
 
             _http.DefaultRequestHeaders.Clear();
+
             _http.DefaultRequestHeaders.Authorization =
-                new AuthenticationHeaderValue("Basic", basicToken);
-
-            var formData = new Dictionary<string, string>
-            {
-                { "grant_type", "refresh_token" },
-                { "refresh_token", connection.RefreshToken }
-            };
-
-            var response = await _http.PostAsync(
-                "https://identity.xero.com/connect/token",
-                new FormUrlEncodedContent(formData)
-            );
-
-            var result = await response.Content.ReadAsStringAsync();
-
-            if (!response.IsSuccessStatusCode)
-                throw new Exception(result);
-
-            var token = JsonConvert.DeserializeObject<XeroTokenResponse>(result);
-            if (token == null)
-                throw new Exception("Invalid refresh token response from Xero");
-
-            connection.UpdateToken(
-                token.accesstoken,
-                token.refreshtoken,
-                DateTime.UtcNow.AddSeconds(token.expires_in - 60)
-            );
-
-            _unit.XeroIntegrations.Update(connection);
-            await _unit.SaveChangesAsync();
+                new AuthenticationHeaderValue(XeroConstants.BasicScheme, basicToken);
         }
 
-        public async Task MarkInvoiceAsPaid(string invoiceId, decimal amount,  string reference)
-        {
-            var connection = await GetValidConnectionAsync();
-            SetHeaders(connection.AccessToken, connection.TenantId);
-
-            var payload = new
-            {
-                Payments = new[]
-                {
-            new
-            {
-                Invoice = new
-                {
-                    InvoiceID = invoiceId
-                },
-                Account = new
-                {
-                    Code = "459" // 👈 your bank account
-                },
-                Date = DateTime.UtcNow.ToString("yyyy-MM-dd"),
-                Amount = amount,
-                Reference = reference
-            }
-        }
-            };
-
-            var response = await _http.PostAsync(
-                "https://api.xero.com/api.xro/2.0/Payments",
-                new StringContent(JsonConvert.SerializeObject(payload), Encoding.UTF8, "application/json")
-            );
-
-            var result = await response.Content.ReadAsStringAsync();
-
-            if (!response.IsSuccessStatusCode)
-                throw new Exception($"Xero Payment Failed: {result}");
-        }
-        private void SetHeaders(string accessToken, string tenantId)
-        {
-            _http.DefaultRequestHeaders.Clear();
-            _http.DefaultRequestHeaders.Authorization =
-                new AuthenticationHeaderValue("Bearer", accessToken);
-
-            _http.DefaultRequestHeaders.Add("Xero-tenant-id", tenantId);
-        }
+       
     }
 }

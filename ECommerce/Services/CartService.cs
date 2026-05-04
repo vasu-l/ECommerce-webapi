@@ -1,4 +1,5 @@
-﻿using ECommerce.Data.Models;
+﻿using ECommerce.Constants;
+using ECommerce.Data.Models;
 using ECommerce.Repository.Interfaces;
 using ECommerce.Services.Interface;
 
@@ -15,7 +16,7 @@ namespace ECommerce.Services
 
         public async Task AddToCart(int accountId, int productId, int quantity)
         {
-            if (quantity <= 0) throw new ArgumentException("Quantity must be greater than zero.");
+            if (quantity <= 0) throw new ArgumentException(ValidationMessages.InvalidQuantity);
 
             var item = await _unit.Carts.GetItemAsync(accountId, productId);
 
@@ -39,7 +40,7 @@ namespace ECommerce.Services
                 await _unit.Carts.AddAsync(newItem);
             }
 
-            await _unit.SaveChangesAsync();
+           
         }
 
         public async Task UpdateQuantity(int accountId, int productId, int quantity)
@@ -52,7 +53,7 @@ namespace ECommerce.Services
 
             await _unit.Carts.UpdateAsync(item);
 
-            await _unit.SaveChangesAsync();
+            
         }
 
         public async Task RemoveFromCart(int accountId, int productId)
@@ -61,7 +62,7 @@ namespace ECommerce.Services
 
             await _unit.Carts.RemoveAsync(item);
 
-            await _unit.SaveChangesAsync();
+            
         }
 
         public async Task<List<CartItem>> GetCart(int accountId)

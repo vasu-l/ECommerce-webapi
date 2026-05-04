@@ -1,11 +1,12 @@
-﻿using ECommerce.Data.Models;
+﻿using ECommerce.Constants;
+using ECommerce.Data.Models;
 using ECommerce.Data.Models.DTO;
+using ECommerce.Data.Models.Enums;
 using ECommerce.Repository.Interfaces;
 using ECommerce.Services.Interface;
 using Newtonsoft.Json;
 using System.Net.Http.Headers;
 using System.Text;
-
 
 namespace ECommerce.Services
 {
@@ -28,116 +29,175 @@ namespace ECommerce.Services
             _logger = logger;
         }
 
-        private string GetBaseUrl() =>
-           _config["PayPal:Mode"] == "live"
-               ? "https://api-m.paypal.com"
-               : "https://api-m.sandbox.paypal.com";
+        private string GetBaseUrl()
+        {
+            return _config[PayPalConstants.ModeKey] == PayPalConstants.LiveMode
+                ? PayPalConstants.LiveBaseUrl
+                : PayPalConstants.SandboxBaseUrl;
+        }
 
         private async Task<string> GetAccessTokenAsync()
         {
-            var clientId = _config["PayPal:ClientId"];
-            var clientSecret = _config["PayPal:ClientSecret"];
+            var clientId = GetRequiredConfig(PayPalConstants.ClientIdKey);
+            var clientSecret = GetRequiredConfig(PayPalConstants.ClientSecretKey);
 
             var credentials = Convert.ToBase64String(
-                Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}"));
+                Encoding.UTF8.GetBytes($"{clientId}:{clientSecret}")
+            );
 
             var request = new HttpRequestMessage(
                 HttpMethod.Post,
-                $"{GetBaseUrl()}/v1/oauth2/token");
+                $"{GetBaseUrl()}{PayPalConstants.TokenEndpoint}"
+            );
 
             request.Headers.Authorization =
-                new AuthenticationHeaderValue("Basic", credentials);
+                new AuthenticationHeaderValue(PayPalConstants.BasicScheme, credentials);
 
             request.Content = new FormUrlEncodedContent(new[]
             {
-                new KeyValuePair<string, string>("grant_type", "client_credentials")
+                new KeyValuePair<string, string>(
+                    PayPalConstants.GrantTypeKey,
+                    PayPalConstants.ClientCredentials
+                )
             });
 
             var response = await _http.SendAsync(request);
             var result = await response.Content.ReadAsStringAsync();
 
             if (!response.IsSuccessStatusCode)
-                throw new Exception($"PayPal token error: {result}");
+            {
+                throw new Exception(string.Format(PayPalConstants.PayPalTokenErrorMessage, result));
+            }
 
             dynamic json = JsonConvert.DeserializeObject(result)!;
             return (string)json.access_token;
         }
 
-        // ─── Create Order ─────────────────────────────────────────────
         public async Task<PayPalOrderResponse> CreateOrder(int accountId, int userId)
         {
             var cartItems = await _unit.Carts.GetCartAsync(accountId);
 
             if (!cartItems.Any())
-                throw new Exception("Cart is empty");
+            {
+                throw new Exception(PayPalConstants.CartEmptyMessage);
+            }
 
-            decimal total = cartItems.Sum(x => x.Product.Price * x.Quantity);
+            foreach (var item in cartItems)
+            {
+                var product = await _unit.Products.GetByIdAsync(item.ProductId);
 
-            // ← Convert INR to USD (demo rate: 1 USD = 84 INR)
-             decimal usdTotal = Math.Round(total / 84, 2);
+                if (product == null)
+                {
+                    throw new Exception(
+                        string.Format(PayPalConstants.ProductNotFoundMessage, item.ProductId)
+                    );
+                }
+
+                if (product.Stock < item.Quantity)
+                {
+                    throw new Exception(
+                        string.Format(
+                            PayPalConstants.InsufficientStockMessage,
+                            product.Name,
+                            product.Stock,
+                            item.Quantity
+                        )
+                    );
+                }
+            }
+
+            var deliveryAddress = await _unit.Address.GetDefaultAsync(accountId);
+
+            if (deliveryAddress == null)
+            {
+                throw new Exception(PayPalConstants.DefaultAddressMissingMessage);
+            }
+
+            var total = cartItems.Sum(x => x.Product.Price * x.Quantity);
+            var usdTotal = Math.Round(total / PayPalConstants.InrToUsdRate, 2);
+
+            var payment = new Payment(
+                accountId,
+                userId,
+                total,
+                PayPalConstants.PaymentMethodPayPal,
+                string.Empty
+            );
+
+            await _unit.Payments.AddAsync(payment);
+
+            var transaction = new Transaction(
+                accountId,
+                userId,
+                deliveryAddress.Id,
+                total
+            );
+
+            foreach (var item in cartItems)
+            {
+                transaction.Items.Add(new TransactionItem(
+                    transaction.Id,
+                    item.ProductId,
+                    item.Quantity,
+                    item.Product.Price
+                ));
+            }
+
+            var account = await _unit.Accounts.GetByIdAsync(accountId);
 
             var accessToken = await GetAccessTokenAsync();
 
             var payload = new
             {
-                intent = "CAPTURE",
+                intent = PayPalConstants.IntentCapture,
                 purchase_units = new[]
                 {
-                    new
-                    {
-                        amount = new
-                        {
-                            currency_code = "USD",
-                            value = usdTotal.ToString("F2")
-                           //value = total
-                        },
-                        reference_id = accountId.ToString(),
-                        description = $"Order for account {accountId}"
-                    }
-                },
-                /*payment_source = new
+            new
+            {
+                amount = new
                 {
-                    card = new
-                    {
-                        attributes = new
-                        {
-                            verification = new
-                            {
-                                method = "SCA_ALWAYS"
-                            }
-                        }
-                    }
-                },*/
+                    currency_code = PayPalConstants.CurrencyUsd,
+                    value = usdTotal.ToString(PayPalConstants.AmountFormat)
+                },
+                reference_id = accountId.ToString(),
+                description = string.Format(
+                    PayPalConstants.OrderDescriptionFormat,
+                    accountId
+                )
+            }
+        },
                 application_context = new
                 {
-                    return_url = _config["PayPal:ReturnUrl"],
-                    cancel_url = _config["PayPal:CancelUrl"],
-                    brand_name = "ECommerce",
-                    user_action = "PAY_NOW"
+                    return_url = GetRequiredConfig(PayPalConstants.ReturnUrlKey),
+                    cancel_url = GetRequiredConfig(PayPalConstants.CancelUrlKey),
+                    brand_name = PayPalConstants.BrandName,
+                    user_action = PayPalConstants.PayNow
                 }
-
             };
 
-
-            var request = new HttpRequestMessage(HttpMethod.Post,
-                 $"{GetBaseUrl()}/v2/checkout/orders");
+            var request = new HttpRequestMessage(
+                HttpMethod.Post,
+                $"{GetBaseUrl()}{PayPalConstants.CreateOrderEndpoint}"
+            );
 
             request.Headers.Authorization =
-                new AuthenticationHeaderValue("Bearer", accessToken);
-            
-            request.Headers.Add("Prefer", "return=representation");
+                new AuthenticationHeaderValue(PayPalConstants.BearerScheme, accessToken);
+
+            request.Headers.Add(
+                PayPalConstants.PreferHeader,
+                PayPalConstants.ReturnRepresentation
+            );
 
             request.Content = new StringContent(
                 JsonConvert.SerializeObject(payload),
                 Encoding.UTF8,
-                "application/json");  
+                PayPalConstants.JsonContentType
+            );
 
             var response = await _http.SendAsync(request);
-
             var result = await response.Content.ReadAsStringAsync();
 
-            if (!response.IsSuccessStatusCode)
-                throw new Exception($"PayPal order error: {result}");
+            
 
             dynamic json = JsonConvert.DeserializeObject(result)!;
 
@@ -146,16 +206,8 @@ namespace ECommerce.Services
                 .First(l => (string)l.rel == "approve")
                 .href;
 
-            var payment = new ECommerce.Data.Models.Payment(
-                accountId,
-                userId,
-                total,
-                "PayPal",
-                orderId
-            );
-
-            await _unit.Payments.AddAsync(payment);
-            await _unit.SaveAsync();
+           // payment.SetPaypalOrderId(orderId); // add this method if not present
+            await _unit.Payments.Update(payment);
 
             return new PayPalOrderResponse
             {
@@ -164,75 +216,116 @@ namespace ECommerce.Services
             };
         }
 
-        // ─── Confirm Payment ──────────────────────────────────────────
         public async Task ConfirmPayment(string orderId)
         {
             var payment = await _unit.Payments.GetByPaypalOrderIdAsync(orderId);
 
             if (payment == null)
-                throw new Exception("Payment not found");
+            {
+                throw new Exception(PayPalConstants.PaymentNotFoundMessage);
+            }
 
-            if (payment.Status == "Success")
+            if (payment.Status == PayPalConstants.StatusSuccess)
+            {
                 return;
+            }
 
-           using var dbTransaction = await _unit.BeginTransactionAsync();
+            using var dbTransaction = await _unit.BeginTransactionAsync();
 
             try
             {
-                // ← Capture PayPal order
-                var accessToken = await GetAccessTokenAsync();
-
-                var request = new HttpRequestMessage(
-                    HttpMethod.Post,
-                    $"{GetBaseUrl()}/v2/checkout/orders/{orderId}/capture");
-
-                request.Headers.Authorization =
-                    new AuthenticationHeaderValue("Bearer", accessToken);
-                request.Content = new StringContent(
-                    "{}", Encoding.UTF8, "application/json");
-
-                var response = await _http.SendAsync(request);
-
-                var result = await response.Content.ReadAsStringAsync();
-
-                if (!response.IsSuccessStatusCode)
-                    throw new Exception($"PayPal capture error: {result}");
-
-                dynamic captureJson = JsonConvert.DeserializeObject(result)!;
-
-                if ((string)captureJson.status != "COMPLETED")
-                    throw new Exception($"PayPal capture failed: {(string)captureJson.status}");
-
-                string captureId = (string)captureJson.purchase_units[0].payments.captures[0].id;
-
-                payment.MarkSuccess(captureId);
-                _unit.Payments.Update(payment);
-
                 var cartItems = await _unit.Carts.GetCartAsync(payment.AccountId);
 
                 if (!cartItems.Any())
-                    throw new Exception($"Cart is empty for accountId: {payment.AccountId}");
+                {
+                    throw new Exception(
+                        string.Format(PayPalConstants.CartEmptyForAccountMessage, payment.AccountId)
+                    );
+                }
 
-                // ← Stock validation
+                var deliveryAddress = await _unit.Address.GetDefaultAsync(payment.AccountId);
+
+                if (deliveryAddress == null)
+                {
+                    throw new Exception(PayPalConstants.DefaultAddressMissingMessage);
+                }
+
                 foreach (var item in cartItems)
                 {
                     var product = await _unit.Products.GetByIdAsync(item.ProductId);
 
                     if (product == null)
-                        throw new Exception($"Product not found: {item.ProductId}");
+                    {
+                        throw new Exception(
+                            string.Format(PayPalConstants.ProductNotFoundMessage, item.ProductId)
+                        );
+                    }
 
                     if (product.Stock < item.Quantity)
-                        throw new Exception($"Insufficient stock for: {product.Name}. Available: {product.Stock}, Requested: {item.Quantity}");
+                    {
+                        throw new Exception(
+                            string.Format(
+                                PayPalConstants.InsufficientStockMessage,
+                                product.Name,
+                                product.Stock,
+                                item.Quantity
+                            )
+                        );
+                    }
                 }
 
-                var deliveryAddress = await _unit.Address.GetDefaultAsync(payment.AccountId);
-                if (deliveryAddress == null)
-                    throw new Exception("No default address found. Please add a delivery address.");
+                var accessToken = await GetAccessTokenAsync();
+
+                var captureEndpoint = string.Format(
+                    PayPalConstants.CaptureOrderEndpoint,
+                    orderId
+                );
+
+                var request = new HttpRequestMessage(
+                    HttpMethod.Post,
+                    $"{GetBaseUrl()}{captureEndpoint}"
+                );
+
+                request.Headers.Authorization =
+                    new AuthenticationHeaderValue(PayPalConstants.BearerScheme, accessToken);
+
+                request.Content = new StringContent(
+                    PayPalConstants.EmptyJson,
+                    Encoding.UTF8,
+                    PayPalConstants.JsonContentType
+                );
+
+                var response = await _http.SendAsync(request);
+                var result = await response.Content.ReadAsStringAsync();
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    throw new Exception(
+                        string.Format(PayPalConstants.PayPalCaptureErrorMessage, result)
+                    );
+                }
+
+                dynamic captureJson = JsonConvert.DeserializeObject(result)!;
+
+                if ((string)captureJson.status != PayPalConstants.StatusCompleted)
+                {
+                    throw new Exception(
+                        string.Format(
+                            PayPalConstants.PayPalCaptureFailedMessage,
+                            (string)captureJson.status
+                        )
+                    );
+                }
+
+                string captureId =
+                    (string)captureJson.purchase_units[0].payments.captures[0].id;
+
+                payment.MarkSuccess(captureId);
+                await _unit.Payments.Update(payment);
 
                 var total = cartItems.Sum(x => x.Product.Price * x.Quantity);
-                decimal usdTotal = Math.Round(total/84, 2);
 
-                var transaction = new ECommerce.Data.Models.Transaction(
+                var transaction = new Transaction(
                     payment.AccountId,
                     payment.UserId,
                     deliveryAddress.Id,
@@ -240,9 +333,9 @@ namespace ECommerce.Services
                 );
 
                 await _unit.Transactions.AddAsync(transaction);
-                await _unit.SaveAsync();
+
                 payment.SetTransactionId(transaction.Id);
-                _unit.Payments.Update(payment);
+                await _unit.Payments.Update(payment);
 
                 foreach (var item in cartItems)
                 {
@@ -259,48 +352,28 @@ namespace ECommerce.Services
                     await _unit.OwnedProducts.AddAsync(new OwnedProduct(
                         payment.AccountId,
                         item.ProductId,
-                        item.Product.Price));
+                        item.Product.Price
+                    ));
                 }
 
                 await _unit.Carts.ClearCartAsync(payment.AccountId);
-                await _unit.SaveAsync();
+
+                var account = await _unit.Accounts.GetByIdAsync(payment.AccountId);
+
+                var invoiceId = await _xeroService.CreateInvoiceAndMarkAsPaid(
+                    transaction,
+                    account.Name,
+                    transaction.TotalAmount,
+                    payment.PayPalPaymentId ?? payment.OrderId
+                );
+
+                payment.SetXeroInvoice(invoiceId);
+                await _unit.Payments.Update(payment);
+
                 await dbTransaction.CommitAsync();
 
                 var user = await _unit.Users.GetByIdAsync(payment.UserId);
-                var accountId = payment.AccountId;
-                var email = user.Email;
 
-                // ─── Xero Sync ────────────────────────────────────────
-                try
-                {
-                    string invoiceId = payment.XeroInvoiceId;
-
-                    if (string.IsNullOrEmpty(invoiceId))
-                    {
-                        _logger.LogInformation("Calling Xero...");
-
-                        invoiceId = await _xeroService.CreateInvoice(transaction, email);
-                        _logger.LogInformation("Invoice Created: {invoiceId}",invoiceId);
-
-                        payment.SetXeroInvoice(invoiceId);
-                        _unit.Payments.Update(payment);
-                        await _unit.SaveAsync();
-                    }
-
-                    await _xeroService.MarkInvoiceAsPaid(
-                        invoiceId,
-                        transaction.TotalAmount,
-                        payment.PayPalPaymentId ?? payment.OrderId);
-
-                    _logger.LogInformation("Invoice marked as paid: {InvoiceId}", invoiceId);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError("Xero Error");
-                    _logger.LogError("Xero sync failed....");
-                }
-
-                // ─── Send Success Invoice Email ───────────────────────
                 var invoice = new InvoiceDto
                 {
                     ToEmail = user.Email,
@@ -308,7 +381,9 @@ namespace ECommerce.Services
                     TransactionId = transaction.Id,
                     OrderId = payment.OrderId,
                     OrderDate = transaction.CreatedAt,
-                    EstimatedDeliveryDate = transaction.CreatedAt.AddDays(7),
+                    EstimatedDeliveryDate = transaction.CreatedAt.AddDays(
+                        PayPalConstants.EstimatedDeliveryDays
+                    ),
                     TotalAmount = transaction.TotalAmount,
                     Street = deliveryAddress.Street,
                     City = deliveryAddress.City,
@@ -328,30 +403,38 @@ namespace ECommerce.Services
             catch (Exception ex)
             {
                 await dbTransaction.RollbackAsync();
+
                 payment.MarkFailed();
-                await _unit.SaveAsync();
+                await _unit.Payments.Update(payment);
 
-                _logger.LogError(ex, "Payment Failed for OrderId: {OrderId}", payment.OrderId);
-
-                // ─── Send Payment Failed Email ────────────────────────
-                try
+                if (!string.IsNullOrEmpty(payment.XeroInvoiceId))
                 {
-                    var user = await _unit.Users.GetByIdAsync(payment.UserId);
-                    await _emailService.SendPaymentFailedAsync(new PaymentFailedDto
+                    try
                     {
-                        ToEmail = user.Email,
-                        CustomerName = user.AccountName,
-                        OrderId = payment.OrderId,
-                        Amount = payment.Amount,
-                        FailedAt = DateTime.UtcNow
-                    });
-                }
-                catch (Exception emailEx)
-                {
-                    _logger.LogError(emailEx, "Failed to send failure email for OrderId: {OrderId}", payment.OrderId);
+                        await _xeroService.CancelInvoiceForFailedPaymentAsync(
+                            payment.XeroInvoiceId
+                        );
+                    }
+                    catch (Exception xeroEx)
+                    {
+                        _logger.LogError(
+                            xeroEx,
+                            PayPalConstants.XeroInvoiceVoidFailedLogMessage,
+                            payment.XeroInvoiceId
+                        );
+                    }
                 }
 
-                throw new Exception($"ConfirmPayment failed: {ex.Message}", ex);
+                _logger.LogError(
+                    ex,
+                    PayPalConstants.PaymentFailedLogMessage,
+                    payment.OrderId
+                );
+
+                throw new Exception(
+                    string.Format(PayPalConstants.ConfirmPaymentFailedMessage, ex.Message),
+                    ex
+                );
             }
         }
 
@@ -360,12 +443,28 @@ namespace ECommerce.Services
             var payment = await _unit.Payments.GetByPaypalOrderIdAsync(orderId);
 
             if (payment == null)
-                throw new Exception("Payment not found");
+            {
+                throw new Exception(PayPalConstants.PaymentNotFoundMessage);
+            }
 
-            if (payment.Status != "Failed")
-                throw new Exception("Only failed payments can be retried");
+            if (payment.Status != PayPalConstants.StatusFailed)
+            {
+                throw new Exception(PayPalConstants.OnlyFailedPaymentsRetryMessage);
+            }
 
             await ConfirmPayment(orderId);
+        }
+
+        private string GetRequiredConfig(string key)
+        {
+            var value = _config[key];
+
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                throw new Exception($"{key} is missing in appsettings.json");
+            }
+
+            return value;
         }
     }
 }

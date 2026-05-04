@@ -5,51 +5,21 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.Repository
 {
-    public class ProductRepository : IProductRepository
+    public class ProductRepository : CrudBaseRepository<Product>, IProductRepository
     {
-        private readonly AppDbContext _context;
+        
+        public ProductRepository(AppDbContext context) : base(context) { }
 
-        public ProductRepository(AppDbContext context)
+        public  async Task<List<Product>> GetAllAsync()
         {
-            _context = context;
-        }
-
-        public async Task AddAsync(Product product)
-        {
-            await _context.Products.AddAsync(product);
-        }
-
-        public async Task UpdateAsync(Product product)
-        {
-            _context.Products.Update(product);
-
-            await Task.CompletedTask;
-        }
-
-        public async Task DeleteAsync(Product product)
-        {
-            _context.Products.Remove(product);
-
-            await Task.CompletedTask;
-        }
-
-        public async Task<Product> GetByIdAsync(int id)
-        {
-            return await _context.Products.FindAsync(id);
-
-
-        }
-
-        public async Task<List<Product>> GetAllAsync()
-        {
-            return await _context.Products
+            return await _dbSet
                 .Where(x => x.IsActive)
                 .ToListAsync();
         }
 
         public async Task<List<Product>> FilterAsync(string category, decimal? minPrice, decimal? maxPrice)
         {
-            var query = _context.Products.Where(x => x.IsActive);
+            var query = _dbSet.Where(x => x.IsActive);
 
             if (!string.IsNullOrEmpty(category))
                 query = query.Where(x => x.Category == category);

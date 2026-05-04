@@ -3,6 +3,7 @@ using ECommerce.Services.Interface;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using MimeKit;
+using ECommerce.Constants;
 
 namespace ECommerce.Services
 {
@@ -27,8 +28,8 @@ namespace ECommerce.Services
                 invoice.CustomerName,
                 invoice.ToEmail));
 
-            message.Subject = $"Order Confirmed! Invoice #{invoice.TransactionId}";
-            message.Body = new TextPart("html")
+            message.Subject = $"{EMailConstants.InvoiceSubjectPrefix}{invoice.TransactionId}";
+            message.Body = new TextPart(EMailConstants.Html)
             {
                 Text = BuildInvoiceHtml(invoice)
             };
@@ -115,10 +116,11 @@ namespace ECommerce.Services
 
             message.From.Add(new MailboxAddress(_config["Email:FromName"],
                 _config["Email:Username"]));
+            
             message.To.Add(new MailboxAddress(dto.CustomerName, dto.ToEmail));
             message.Subject = dto.IsApproved
-                ? "Congratulations! You are now a Platform Admin"
-                : "Admin Role Request Update";
+                ? EMailConstants.AdminApprovedSubject
+                : EMailConstants.AdminRejectedSubject;
 
             message.Body = new TextPart("html")
             {
@@ -161,7 +163,7 @@ namespace ECommerce.Services
                 paymentFailed.CustomerName,
                 paymentFailed.ToEmail));
 
-            message.Subject = "Payment Failed... Try again!!";
+            message.Subject = EMailConstants.PaymentFailedSubject;
 
             message.Body = new TextPart("html")
             {

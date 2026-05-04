@@ -37,21 +37,16 @@ namespace ECommerce.Repository
                 .ToListAsync();
         }
 
-        public async Task<WishlistItem> GetItemAsync(int userId, int accountId, int productId)
-        {
-            return await _context.WishlistItems
-                .FirstOrDefaultAsync(x => x.UserId == userId && x.AccountId == accountId && x.ProductId == productId);
-        }
-
         public async Task AddAsync(WishlistItem item)
         {
             await _context.WishlistItems.AddAsync(item);
+            await _context.SaveChangesAsync();
         }
 
         public async Task RemoveAsync(WishlistItem item)
         {
             _context.WishlistItems.Remove(item);
-            await Task.CompletedTask;
+            await _context.SaveChangesAsync();
         }
     }
 

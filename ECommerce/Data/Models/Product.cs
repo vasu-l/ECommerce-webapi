@@ -16,28 +16,10 @@
         protected Product() { }
         public Product(string name, string description, decimal price, int stock, string category, string imageUrl)
         {
-            if (string.IsNullOrWhiteSpace(name))
-                throw new Exception("Product name is required");
-
-            if (string.IsNullOrWhiteSpace(description))
-                throw new Exception("Product description is required");
-
-            if (price <= 0)
-                throw new Exception("Price must be greater than 0");
-
-            if (stock < 0)
-                throw new Exception("Stock cannot be negative");
-
-            if (string.IsNullOrWhiteSpace(category))
-                throw new Exception("Category is required");
-
-            if (string.IsNullOrWhiteSpace(imageUrl))
-                throw new Exception("Image URL is required");
-
             Name = name;
             Description = description;
             Price = price;
-            Stock = stock;
+            Stock= stock;
             Category = category;
             ImageUrl = imageUrl;
 

@@ -8,48 +8,25 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.Repository
 {
-    public class TransactionRepository : ITransactionRepository
+    public class TransactionRepository : CrudBaseRepository<Transaction>, ITransactionRepository
     {
-        private readonly AppDbContext _context;
+        public TransactionRepository(AppDbContext context) : base(context) { }
 
-        public TransactionRepository(AppDbContext context)
+        public  async Task<Transaction?> GetByIdAsync(int id)
         {
-            _context = context;
-        }
-
-        public async Task<Transaction?> GetByIdAsync(int id)
-        {
-            return await _context.Transactions
+            return await _dbSet
                 .Include(t => t.Items)
                 .ThenInclude(i => i.Product).FirstOrDefaultAsync(t => t.Id == id);
         }
-
-        public async Task<List<Transaction>> GetAllAsync()
-        {
-            return await _context.Transactions.ToListAsync();
-        }
-
-        public async Task AddAsync(Transaction transaction)
-        {
-
-            await _context.Transactions.AddAsync(transaction);
-
-        }
-
-        public async Task UpdateAsync(Transaction transaction)
-        {
-            _context.Transactions.Update(transaction);
-            await Task.CompletedTask;
-        }
-
+   
         public async Task<List<Transaction>> GetByAccountAsync(int accountId)
         {
-            return await _context.Transactions.Where(x => x.AccountId == accountId).ToListAsync();
+            return await _dbSet.Where(x => x.AccountId == accountId).ToListAsync();
         }
 
         public async Task<List<Transaction>> GetFilteredAsync(TransactionFilterDto filter)
         {
-            var query = _context.Transactions.AsQueryable();
+            var query = _dbSet.AsQueryable();
 
             if (!string.IsNullOrEmpty(filter.Status))
             {
@@ -93,7 +70,8 @@ namespace ECommerce.Repository
 
         public async Task AddItemAsync(TransactionItem item)
         {
-            await _context.TransactionItems.AddAsync(item);
+            await _dbContext.TransactionItems.AddAsync(item);
+            await _dbContext.SaveChangesAsync();
         }
     }
 }

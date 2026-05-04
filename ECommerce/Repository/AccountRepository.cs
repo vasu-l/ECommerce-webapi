@@ -5,46 +5,26 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.Repository
 {
-    public class AccountRepository : IAccountRepository
+    public class AccountRepository : CrudBaseRepository<Account>, IAccountRepository
     {
-        private readonly AppDbContext _context;
+        public AccountRepository(AppDbContext context) : base(context) { }
 
-        public AccountRepository(AppDbContext context)
-        {
-            _context = context;
-        }
-
-        public async Task<Account> GetByIdAsync(int accountId)
-        {
-            return await _context.Accounts.FindAsync(accountId);
-
-        }
-
-        public async Task<List<Account>> GetAllAsync()
-        {
-            return await _context.Accounts.ToListAsync();
-
-        }
         public async Task<Account> GetByUserIdAsync(int userId)
         {
-            var mapping = await _context.UserAccounts.FirstOrDefaultAsync(x => x.UserId == userId);
+            var mapping = await _dbContext.UserAccounts.FirstOrDefaultAsync(x => x.UserId == userId);
 
             if (mapping == null)
                 return null;
 
-            return await _context.Accounts
-                .FirstOrDefaultAsync(a => a.Id == mapping.AccountId);
+            return await _dbSet.FirstOrDefaultAsync(a => a.Id == mapping.AccountId);
         }
 
-        public async Task AddAsync(Account account)
+        public async Task UpdateAccountAsync(Account account)
         {
-            await _context.Accounts.AddAsync(account);
+            _dbSet.Update(account);
+            await _dbContext.SaveChangesAsync(); 
         }
 
-        public void Update(Account account)
-        {
-            _context.Accounts.Update(account);
-        }
     }
 
 }

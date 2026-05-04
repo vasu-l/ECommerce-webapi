@@ -1,5 +1,6 @@
-﻿using ECommerce.Data.Models.Enums;
+﻿using ECommerce.Constants;
 using ECommerce.Data.Models;
+using ECommerce.Data.Models.Enums;
 using ECommerce.Repository.Interfaces;
 using ECommerce.Services.Interface;
 
@@ -35,7 +36,7 @@ namespace ECommerce.Services
 
             await _unit.UsersAccount.AddUserToAccountAsync(mapping);
 
-            await _unit.SaveChangesAsync();
+           
 
         }
 
@@ -64,7 +65,7 @@ namespace ECommerce.Services
 
             await _unit.UsersAccount.UpdateRoleAsync(user);
 
-            await _unit.SaveChangesAsync();
+            
         }
 
         public async Task RemoveUser(int ownerId, int userId, int accountId)
@@ -91,7 +92,7 @@ namespace ECommerce.Services
 
             await _unit.UsersAccount.RemoveUserAsync(user);
 
-            await _unit.SaveChangesAsync();
+            
 
         }
 
@@ -122,12 +123,20 @@ namespace ECommerce.Services
             await _unit.UsersAccount.UpdateRoleAsync(newOwner);
 
             account.TransferOwnership(newOwnerId, newOwnerUser.AccountName);
-            _unit.Accounts.Update(account);
+            await _unit.Accounts.Update(account);
 
-            await _unit.SaveChangesAsync();
+            
         }
 
+        public async Task<AccountRole> GetUserRoleAsync(int userId, int accountId)
+        {
+            var mapping = await _unit.UsersAccount.GetUserAccountAsync(userId, accountId);
 
+            if (mapping == null)
+                throw new Exception(ValidationMessages.UserNotInAccount);
+
+            return mapping.Role;
+        }
     }
 }
 

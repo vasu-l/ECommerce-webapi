@@ -8,6 +8,6 @@ namespace ECommerce.Repository.Interfaces
     //    Task<Payment> GetByOrderIdAsync(string orderId);
         Task<Payment?> GetByPaypalOrderIdAsync(string paypalOrderId);
         Task<Payment?> GetByXeroInvoiceIdAsync(string xeroInvoiceId);
-        void Update(Payment payment);
+        Task Update(Payment payment);
     }
 }

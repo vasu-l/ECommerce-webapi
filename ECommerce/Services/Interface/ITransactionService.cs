@@ -12,6 +12,8 @@ namespace ECommerce.Services.Interface
         Task Cancel(int transactionId);
         Task Refund(int transactionId);
         Task<List<Transaction>> GetTransactions(TransactionFilterDto filter);
+        Task ProcessCashPayment(int transactionId);
+        Task<int> CreateAsync(int accountId, int userId, int addressId);
 
     }
 }

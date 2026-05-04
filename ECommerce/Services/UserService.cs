@@ -26,8 +26,8 @@ namespace ECommerce.Services
             var hashedPassword = BCrypt.Net.BCrypt.HashPassword(request.NewPassword);
             user.UpdatePassword(hashedPassword);
 
-            _unit.Users.Update(user);
-            await _unit.SaveChangesAsync();
+            await _unit.Users.Update(user);
+           
         }
     }
 }

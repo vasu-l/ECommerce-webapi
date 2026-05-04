@@ -5,18 +5,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ECommerce.Repository
 {
-    public class CartRepository : ICartRepository
+    public class CartRepository : CrudBaseRepository<Cart>, ICartRepository
     {
-        private readonly AppDbContext _context;
-
-        public CartRepository(AppDbContext context)
-        {
-            _context = context;
-        }
-
+        public CartRepository(AppDbContext context) : base(context) { }
+       
         public async Task<List<CartItem>> GetCartAsync(int accountId)
         {
-            return await _context.CartItems
+            return await _dbContext.CartItems
                 .Include(x => x.Product)
                 .Where(x => x.AccountId == accountId)
                 .ToListAsync();
@@ -24,45 +19,47 @@ namespace ECommerce.Repository
 
         public async Task<CartItem> GetItemAsync(int accountId, int productId)
         {
-            return await _context.CartItems.FirstOrDefaultAsync(x => x.AccountId == accountId && x.ProductId == productId);
+            return await _dbContext.CartItems.FirstOrDefaultAsync(x => x.AccountId == accountId && x.ProductId == productId);
         }
 
         public async Task AddAsync(CartItem item)
         {
-            await _context.CartItems.AddAsync(item);
+            await _dbContext.CartItems.AddAsync(item);
+            await _dbContext.SaveChangesAsync();
         }
 
         public async Task UpdateAsync(CartItem item)
         {
-            _context.CartItems.Update(item);
+            _dbContext.CartItems.Update(item);
             await Task.CompletedTask;
         }
 
         public async Task RemoveAsync(CartItem item)
         {
-            _context.CartItems.Remove(item);
-            await Task.CompletedTask;
+            _dbContext.CartItems.Remove(item);
+            await _dbContext.SaveChangesAsync();
         }
 
         public async Task ClearCartAsync(int accountId)
         {
-            var items = await _context.CartItems
+            var items = await _dbContext.CartItems
                 .Where(x => x.AccountId == accountId)
                 .ToListAsync();
 
-            _context.CartItems.RemoveRange(items);
+            _dbContext.CartItems.RemoveRange(items);
 
-            await _context.SaveChangesAsync();
+            await _dbContext.SaveChangesAsync();
         }
 
         public async Task CreateCartAsync(Cart cart)
         {
-            await _context.Carts.AddAsync(cart);
+            await _dbContext.Carts.AddAsync(cart);
+            await _dbContext.SaveChangesAsync();
         }
 
         public async Task<Cart?> GetCartByAccountIdAsync(int accountId)
         {
-            return await _context.Carts
+            return await _dbContext.Carts
                 .FirstOrDefaultAsync(c => c.AccountId == accountId);
         }
     }

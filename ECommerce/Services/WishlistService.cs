@@ -28,7 +28,7 @@ namespace ECommerce.Services
             var item = new WishlistItem(wishlistId, userId, accountId, productId);
 
             await _unitOfWork.Wishlist.AddAsync(item);
-            await _unitOfWork.SaveChangesAsync();
+            
         }
 
         public async Task Remove(int wishlistId, int userId, int accountId, int productId)
@@ -40,7 +40,7 @@ namespace ECommerce.Services
 
             await _unitOfWork.Wishlist.RemoveAsync(item);
 
-            await _unitOfWork.SaveChangesAsync();
+           
         }
 
         public async Task<List<WishlistItem>> Get(int userId, int accountId)
@@ -80,7 +80,6 @@ namespace ECommerce.Services
 
             await _unitOfWork.Wishlist.RemoveAsync(item);
 
-            await _unitOfWork.SaveChangesAsync();
         }
     }
 }

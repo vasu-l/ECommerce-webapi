@@ -22,11 +22,13 @@ namespace ECommerce.Repository
         public async Task AddAsync(XeroAccount account)
         {
             await _context.XeroAccounts.AddAsync(account);
+            await _context.SaveChangesAsync();
         }
 
         public void Update(XeroAccount account)
         {
             _context.XeroAccounts.Update(account);
+            _context.SaveChangesAsync();
         }
 
         public async Task<XeroAccount?> GetActiveAsync()

@@ -71,8 +71,8 @@ namespace ECommerce.Services
             if (user.Role == PlatformRole.Admin)
                 throw new Exception("Cannot delete a Platform Admin.");
 
-            _unit.Users.Remove(user);
-            await _unit.SaveChangesAsync();
+            
+            await _unit.Users.Delete(user);
         }
 
 

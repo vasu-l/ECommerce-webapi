@@ -1,10 +1,14 @@
 using ECommerce.Data;
 using ECommerce.Data.Seeders;
+using ECommerce.Data.Validators;
 using ECommerce.Middleware;
 using ECommerce.Repository;
 using ECommerce.Repository.Interfaces;
 using ECommerce.Services;
 using ECommerce.Services.Interface;
+using ECommerce.Validators;
+using FluentValidation;
+using FluentValidation.AspNetCore;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
@@ -12,9 +16,6 @@ using Microsoft.OpenApi.Models;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Serialization;
-using FluentValidation;
-using FluentValidation.AspNetCore;
-using ECommerce.Data.Validators;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -110,7 +111,7 @@ builder.Services.AddScoped<ICartRepository, CartRepository>();
 builder.Services.AddScoped<IProductRepository, ProductRepository>();
 builder.Services.AddScoped<IOwnedProductRepository, OwnedProductRepository>();
 builder.Services.AddScoped<IWishlistRepository, WishlistRepository>();
-
+builder.Services.AddScoped(typeof(ICrudBaseRepository<>), typeof(CrudBaseRepository<>));
 
 // ── Service registrations ─────────────────────────────────────
 builder.Services.AddScoped<IunitOfWork, UnitOfWork>();
@@ -129,7 +130,9 @@ builder.Services.AddScoped<IAdminRoleRequestservice, AdminRoleRequestService>();
 builder.Services.AddHttpClient<IXeroService, XeroService>();
 builder.Services.AddScoped<IPaymentSyncService, PaymentSyncService>();
 builder.Services.AddScoped<IUserService, UserService>();
+builder.Services.AddHttpClient<XeroHttpClient>();
 
+builder.Services.AddScoped(typeof(ICrudBaseService<>), typeof(CrudBaseService<>));
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
@@ -138,6 +141,7 @@ builder.Services.AddControllers()
 
 builder.Services.AddFluentValidationAutoValidation();
 builder.Services.AddValidatorsFromAssemblyContaining<RegisterRequestValidator>();
+builder.Services.AddValidatorsFromAssemblyContaining<ProductValidator>();
 builder.Services.AddEndpointsApiExplorer();
 
 var app = builder.Build();

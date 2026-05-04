@@ -34,10 +34,9 @@ namespace ECommerce.Services
             }
 
             payment.MarkSuccess(PaypalPaymentId);
-            _unit.Payments.Update(payment);
+            await _unit.Payments.Update(payment);
 
-            await _unit.SaveChangesAsync();
-
+            
             _logger.LogInformation("Paypal payment {OrderId} marked success via webhook fallback..", OrderId);
             
         }
@@ -62,9 +61,7 @@ namespace ECommerce.Services
             {
                 payment.MarkSuccess($"xero-{xeroInvoiceId}");
 
-                _unit.Payments.Update(payment);
-
-                await _unit.SaveChangesAsync();
+                await _unit.Payments.Update(payment);
 
                 _logger.LogInformation("Xero invoice {InvoiceId} payment synced to Payment record {PaymentId}", xeroInvoiceId, payment.Id);
             }

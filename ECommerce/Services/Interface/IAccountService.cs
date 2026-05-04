@@ -8,6 +8,7 @@ namespace ECommerce.Services.Interface
         Task ChangeUserRole(int ownerId, int userId, int accountId, AccountRole newRole);
         Task TransferOwnership(int ownerId, int userId, int accountId);
         Task RemoveUser(int ownerId, int userId, int accountId);
+        Task<AccountRole> GetUserRoleAsync(int userId, int accountId);
     }
 }
 

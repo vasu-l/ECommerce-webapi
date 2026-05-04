@@ -5,25 +5,25 @@ using ECommerce.Services.Interface;
 
 namespace ECommerce.Services
 {
-    public class ProductService : IProductService
+    public class ProductService : CrudBaseService<Product>, IProductService
     {
         private readonly IunitOfWork _unit;
 
-        public ProductService(IunitOfWork unit)
+        public ProductService(ICrudBaseRepository<Product> crudBaseRepository,IunitOfWork unit) : base(crudBaseRepository, unit)
         {
             _unit = unit;
         }
 
         public async Task AddProduct(Product product)
         {
-            await _unit.Products.AddAsync(product);
+            await AddAsync(product);
 
-            await _unit.SaveChangesAsync();
+            
         }
 
         public async Task UpdateProduct(int id, UpdateProductDto dto)
         {
-            var product = await _unit.Products.GetByIdAsync(id);
+            var product = await GetByIdAsync(id);
 
             if (product == null)
             {
@@ -34,18 +34,18 @@ namespace ECommerce.Services
             product.UpdatePrice(dto.Price);
             product.Updatestock(dto.Stock);
 
-            await _unit.Products.UpdateAsync(product);
+            await Update(product);
 
-            await _unit.SaveChangesAsync();
+            
         }
 
         public async Task DeleteProduct(int productId)
         {
-            var product = await _unit.Products.GetByIdAsync(productId);
+            var product = await GetByIdAsync(productId);
 
-            await _unit.Products.DeleteAsync(product);
+            await Delete(productId);
 
-            await _unit.SaveChangesAsync();
+           
         }
 
         public async Task<List<Product>> GetProducts(string category, decimal? min, decimal? max)

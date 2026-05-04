@@ -31,7 +31,7 @@ namespace ECommerce.Services
 
             var request = new AdminRoleRequest(userId);
             await _unit.AdminRoleRequests.AddAsync(request);
-            await _unit.SaveChangesAsync();
+           
         }
 
         public async Task ApproveAsync(int requestId, int adminId)
@@ -46,7 +46,7 @@ namespace ECommerce.Services
             request.RequestedByUser.MakeAdmin();
             request.Approve(adminId);
 
-            await _unit.SaveChangesAsync();
+            await _unit.AdminRoleRequests.Update(request);
 
             // send approval email
             await _service.SendAdminRoleEmailAsync(new AdminRoleEmailDto
@@ -66,7 +66,7 @@ namespace ECommerce.Services
                 throw new InvalidOperationException("Only pending requests can be rejected.");
 
             request.Reject(adminId, reason);
-            await _unit.SaveChangesAsync();
+            await _unit.AdminRoleRequests.Update(request);
 
             // send rejection email
             await _service.SendAdminRoleEmailAsync(new AdminRoleEmailDto

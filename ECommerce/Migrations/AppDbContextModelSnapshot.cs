@@ -429,6 +429,9 @@ namespace ECommerce.Migrations
                     b.Property<int>("Role")
                         .HasColumnType("int");
 
+                    b.Property<string>("XeroContactId")
+                        .HasColumnType("nvarchar(max)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Email")
@@ -595,7 +598,7 @@ namespace ECommerce.Migrations
             modelBuilder.Entity("ECommerce.Data.Models.CartItem", b =>
                 {
                     b.HasOne("ECommerce.Data.Models.Account", "Account")
-                        .WithMany()
+                        .WithMany("CartItems")
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
@@ -607,7 +610,7 @@ namespace ECommerce.Migrations
                         .IsRequired();
 
                     b.HasOne("ECommerce.Data.Models.Product", "Product")
-                        .WithMany()
+                        .WithMany("CartItems")
                         .HasForeignKey("ProductId")
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired();
@@ -788,6 +791,8 @@ namespace ECommerce.Migrations
                     b.Navigation("Cart")
                         .IsRequired();
 
+                    b.Navigation("CartItems");
+
                     b.Navigation("Users");
 
                     b.Navigation("Wishlist")
@@ -797,6 +802,11 @@ namespace ECommerce.Migrations
             modelBuilder.Entity("ECommerce.Data.Models.Cart", b =>
                 {
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("ECommerce.Data.Models.Product", b =>
+                {
+                    b.Navigation("CartItems");
                 });
 
             modelBuilder.Entity("ECommerce.Data.Models.Transaction", b =>
